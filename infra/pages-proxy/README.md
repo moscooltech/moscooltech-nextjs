@@ -1,21 +1,35 @@
 # Pages reverse proxy for `moscooltech.work.gd`
 
-`moscooltech.work.gd` is a free subdomain of `work.gd`. Cloudflare's free plan
-does not allow a subdomain as a zone (API error 1116), so the Worker cannot own
-the hostname directly. Cloudflare Pages does allow a custom subdomain with an
-external CNAME, and its Functions can proxy to the Worker through a service
-binding.
+`moscooltech.work.gd` is a free subdomain of `work.gd`. Two DNS facts shape
+this setup:
+
+1. Cloudflare's free plan does not allow a subdomain as a zone (API error
+   1116), so the Worker cannot own the hostname directly.
+2. `moscooltech.work.gd` is delegated as its own DNS zone (it has SOA and NS
+   records at `ns10`-`ns13.dnsexit.com`), so the bare name cannot be a CNAME.
+   A CNAME cannot coexist with the mandatory SOA/NS records at a zone apex.
+
+Cloudflare Pages does allow a custom **subdomain** with an external CNAME, and
+its Functions can proxy to the Worker through a service binding. The site is
+therefore served on `www.moscooltech.work.gd`, and the bare domain forwards to
+it at the DNSExit level.
 
 ```
-visitor -> Cloudflare Pages (moscooltech.work.gd, automatic TLS)
+visitor -> https://www.moscooltech.work.gd
+        -> Cloudflare Pages (automatic TLS)
         -> service binding ORIGIN -> Worker `moscooltech`
+
+visitor -> https://moscooltech.work.gd
+        -> DNSExit URL forwarding (301) -> https://www.moscooltech.work.gd
 ```
 
 ## What is deployed
 
 - Pages project: `moscooltech-proxy`
 - Pages production URL: <https://moscooltech-proxy.pages.dev>
-- Custom domain: `moscooltech.work.gd` (pending DNS)
+- Custom domain: `www.moscooltech.work.gd` (pending DNS)
+- Apex custom domain: `moscooltech.work.gd` (pending; kept only as a fallback
+  in case an apex CNAME ever becomes possible)
 - Worker service binding: `ORIGIN` -> `moscooltech`
 
 The proxy itself is `public/_worker.js`. It forwards the original Request
@@ -38,33 +52,53 @@ npx wrangler pages deploy public \
 `wrangler.toml` supplies the `ORIGIN` service binding and the compatibility
 date.
 
-## DNS record the domain owner must add
+## DNS records the domain owner must add
 
-At FreeDomain.One (`moscooltech.work.gd` control panel -> **Domain DNS**),
-remove the parking **A** record for the host and add:
+At FreeDomain.One (`moscooltech.work.gd` control panel):
+
+### 1. CNAME for `www`
+
+Open **Edit DNS** and add:
 
 | Type  | Name / Host | Value / Target                | TTL  |
 | ----- | ----------- | ----------------------------- | ---- |
-| CNAME | `@`         | `moscooltech-proxy.pages.dev` | 300  |
+| CNAME | `www`       | `moscooltech-proxy.pages.dev` | 300  |
 
-If the panel asks for the label relative to `work.gd`, use `moscooltech`
-instead of `@`. A CNAME cannot coexist with the old A record, so remove the A
-record first. Cloudflare issues the TLS certificate automatically once the
-CNAME resolves; `work.gd`'s CAA records already allow Let's Encrypt.
+DNSExit may show a default `www` CNAME to the bare domain; an explicit `www`
+record replaces it. If the panel asks for a fully qualified name, use
+`www.moscooltech.work.gd`.
+
+### 2. Forward the bare domain
+
+Open **URL Forwarding** (or **Add Services -> URL Forwarding**) and add:
+
+| Host                   | Destination                     | Mode             |
+| ---------------------- | ------------------------------- | ---------------- |
+| `moscooltech.work.gd`  | `https://www.moscooltech.work.gd` | 301, no cloaking |
+
+Do not use cloaking: it renders the destination in an iframe, which breaks
+canonical URLs, deep links and search indexing. The forwarding service is free
+for domains registered with DNSExit and includes HTTPS via a wildcard
+certificate.
+
+Cloudflare issues the Pages TLS certificate automatically once the `www`
+CNAME resolves. `work.gd`'s CAA records already allow Let's Encrypt, which is
+the CA Cloudflare selected for this hostname.
 
 ## Verify
 
 ```sh
-curl -sI https://moscooltech.work.gd | grep -i content-security-policy
+curl -sI https://www.moscooltech.work.gd | grep -i content-security-policy
+curl -sI https://moscooltech.work.gd | grep -i '^location:'
 ```
 
-The response should be the Worker's nonce-based CSP with a valid certificate,
-and the address bar should stay on `moscooltech.work.gd` (not redirect to
-workers.dev).
+The first command should return the Worker's nonce-based CSP with a valid
+certificate; the second should show a 301 to `https://www.moscooltech.work.gd`.
+The address bar should never redirect to `*.workers.dev` or `*.pages.dev`.
 
 ## After the custom domain is active
 
-Set the Worker's `SITE_URL` to `https://moscooltech.work.gd` in
+Set the Worker's `SITE_URL` to `https://www.moscooltech.work.gd` in
 `wrangler.jsonc` and deploy. That updates canonical, Open Graph, sitemap,
 robots and JSON-LD URLs. Keep the `moscooltech.dayotunde25.workers.dev` URL
 working: the GitHub Actions daily-post job and rollback checks use it.

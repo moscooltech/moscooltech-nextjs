@@ -63,11 +63,10 @@ Changes made this session (all in git):
 Still open after this session:
 
 - **Turnstile is deferred, not skipped.** Turnstile does not support `workers.dev`
-  domains, and the account has no custom domain/zone yet (free plan also cannot
-  create a widget with an empty domain list — verified via API). Until a domain is
-  added: forms rely on the honeypot + per-IP rate limit, `TURNSTILE_SECRET` stays
-  unset (siteverify is skipped by design), and no widget renders. When a domain
-  exists: create the widget (the API **can** do it —
+  domains, and the custom domain is still being connected (see §0.6). Until it is
+  active: forms rely on the honeypot + per-IP rate limit, `TURNSTILE_SECRET` stays
+  unset (siteverify is skipped by design), and no widget renders. Once the domain
+  is live: create the widget (the API **can** do it —
   `POST /accounts/{account_id}/challenges/widgets`), set `TURNSTILE_SECRET` as a
   Worker secret, and rebuild with `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in the build env
   (§5.2 trap). The MCP connection already covers this.
@@ -133,12 +132,17 @@ by owner: **polished premium** (warm palette kept, motion added).
   tracking cookies today; **if optional analytics are ever added, they must check
   that key and stay off unless it is `accepted`**.
 - **`middleware.ts`** (vinext supports the Next middleware convention):
-  - Security headers on every Worker-served response: CSP
-    (`default-src 'self'`, inline script/style allowed — no nonce pipeline in this
-    RSC setup; `connect-src`/`frame-src` include `challenges.cloudflare.com` for
-    Turnstile), HSTS, `X-Content-Type-Options`, `Referrer-Policy`,
-    `Permissions-Policy` (camera/mic/geo/payment/usb/interest-cohort off),
-    `X-Frame-Options: DENY` + `frame-ancestors 'none'`.
+  - Security headers on every Worker-served response: per-request nonce CSP
+    (`script-src 'nonce-…' 'strict-dynamic' 'self'
+    https://static.cloudflareinsights.com`; `style-src 'self' 'unsafe-inline'`
+    because React inline style attributes cannot carry a nonce; `connect-src`/
+    `frame-src` include `challenges.cloudflare.com` for Turnstile), HSTS,
+    `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`
+    (camera/mic/geo/payment/usb/interest-cohort off), `X-Frame-Options: DENY` +
+    `frame-ancestors 'none'`. The nonce is generated in middleware, forwarded on
+    the request headers, and read by the async layout/pages to nonce every script
+    (framework scripts, the analytics beacon and JSON-LD). Regression tests:
+    `tests/csp.test.mjs` (4 tests, run in CI before deploy).
   - CSRF: POSTs to `/api/contact` and `/api/feedback` must carry an `Origin` or
     `Referer` whose host equals the request host, else 403. `/api/cron` is exempt
     (authenticates by `x-cron-secret`; external schedulers send no Origin).
@@ -331,6 +335,47 @@ Audit items deliberately **not** code fixes:
 
 Repository: <https://github.com/moscooltech/moscooltech-nextjs> (branch `master`)
 Original app: `../moscooltech` — Flask, ~1,800-line `app.py`, Neon Postgres.
+
+---
+
+### 0.6 — 2026-12-13: nonce CSP + custom-domain proxy
+
+**CSP.** Production had been serving `script-src 'self' 'unsafe-inline' …`, which
+defeats most of CSP's XSS protection. Replaced with a fresh per-request nonce
+(`lib/csp.ts`, `middleware.ts`): the middleware generates the nonce, copies the
+request headers before adding it (vinext's middleware override list drops
+unlisted headers — including cookies — if the original header object is
+mutated), and forwards it on `x-mt-csp-nonce`. The async layout and pages read
+it via `headers()` and nonce every script tag: framework entry scripts, the
+`js` class gate, the Cloudflare Web Analytics beacon and all JSON-LD blocks.
+`style-src` keeps `'unsafe-inline'` because React renders `style={{…}}` as
+inline style attributes; inline styles cannot execute JavaScript. No
+`unsafe-inline` remains in `script-src`. Verified on production: 12/12
+homepage scripts and 16/16 guide scripts carried the matching nonce. Tests:
+`node --test tests/csp.test.mjs` (4/4), wired into
+`.github/workflows/deploy.yml` before the deploy.
+
+**Custom domain.** The owner's domain is the free subdomain
+`moscooltech.work.gd` (FreeDomain.One / DNSExit). Cloudflare cannot add it as a
+zone on the Free plan: the parent `work.gd` is not in the Public Suffix List,
+so Cloudflare treats the name as a non-registrable subdomain (API error 1116;
+partial setup 1104 and secondary setup 1111 were also rejected). The name is
+also delegated as its own DNS zone (SOA + NS at ns10–ns13.dnsexit.com), so its
+apex cannot be a CNAME.
+
+Solution: a Pages reverse proxy. `infra/pages-proxy/public/_worker.js` forwards
+the original Request over a service binding (`ORIGIN` -> Worker `moscooltech`);
+the hop stays inside Cloudflare and preserves method, headers, cookies and
+body, so server actions and the middleware same-origin checks keep working.
+Pages project `moscooltech-proxy`, production URL
+`https://moscooltech-proxy.pages.dev`, verified serving the Worker's nonce CSP.
+
+Live host will be **`https://www.moscooltech.work.gd`** (CNAME ->
+`moscooltech-proxy.pages.dev`), with the bare domain 301-forwarded to www via
+DNSExit URL forwarding. Serving the bare name directly would need a registrable
+domain on Cloudflare or a DNS provider with apex CNAME/ALIAS support. Pending
+owner action: add the `www` CNAME and the apex forward. After the certificate
+is active, set `SITE_URL` to `https://www.moscooltech.work.gd` and redeploy.
 
 ---
 
