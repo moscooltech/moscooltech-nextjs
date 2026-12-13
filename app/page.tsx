@@ -1,9 +1,11 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
+import { headers } from "next/headers";
 import { latestNews, listGuides, listPosts } from "@/db/queries";
 import { PostCard } from "@/components/post-card";
 import { ContactForm } from "@/components/contact-form";
 import { SERVICE_AREAS, SERVICES, business } from "@/lib/site";
+import { nonceFromCsp } from "@/lib/csp";
 import { turnstileSiteKey } from "@/lib/turnstile";
 
 export const revalidate = 300;
@@ -85,6 +87,9 @@ const stagger = (index: number): CSSProperties => ({ "--reveal-delay": `${index 
 const heroDelay = (ms: number): CSSProperties => ({ "--hero-delay": `${ms}ms` } as CSSProperties);
 
 export default async function HomePage() {
+  // Per-request CSP nonce forwarded by middleware; required on inline
+  // script tags this component renders itself.
+  const nonce = nonceFromCsp((await headers()).get("content-security-policy")) ?? undefined;
   const [caseStudies, guides, news] = await Promise.all([
     listPosts("portfolio", 3),
     listGuides(3),
@@ -397,6 +402,7 @@ export default async function HomePage() {
           retired FAQ rich results (May 2026); this markup now serves AI
           answer engines and other semantic consumers. */}
       <script
+        nonce={nonce}
         type="application/ld+json"
         dangerouslySetInnerHTML={{
           __html: JSON.stringify({

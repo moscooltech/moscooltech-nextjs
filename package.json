@@ -10,6 +10,7 @@
     "start": "wrangler dev --config dist/server/wrangler.json",
     "deploy": "vinext-cloudflare deploy --config dist/server/wrangler.json",
     "typecheck": "tsc --noEmit",
+    "test": "node --test tests/csp.test.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply moscooltech-db --local",
     "db:migrate": "wrangler d1 migrations apply moscooltech-db --remote",

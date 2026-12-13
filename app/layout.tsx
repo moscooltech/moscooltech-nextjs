@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import "./globals.css";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
@@ -6,6 +7,7 @@ import { ScrollReveal } from "@/components/scroll-reveal";
 import { FloatingActions } from "@/components/floating-actions";
 import { CookieConsent } from "@/components/cookie-consent";
 import { business, siteUrl } from "@/lib/site";
+import { nonceFromCsp } from "@/lib/csp";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
@@ -60,9 +62,12 @@ export const viewport: Viewport = {
   themeColor: "#fbf9f5",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const biz = business();
   const base = siteUrl();
+  // Per-request CSP nonce, forwarded by middleware. Inline script tags we
+  // render ourselves must carry it; framework tags get it automatically.
+  const nonce = nonceFromCsp((await headers()).get("content-security-policy")) ?? undefined;
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -111,6 +116,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         {/* Progressive-enhancement gate: scroll-reveal hidden states only
             apply when JS is running. Runs before any content paints. */}
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{ __html: "document.documentElement.classList.add('js')" }}
         />
         {/* Self-hosted variable fonts — the identity of the whole site. */}
@@ -133,11 +139,13 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         {/* Cloudflare Web Analytics — free, cookieless, aggregate-only. No
             consent gate needed (no cookies, no cross-site tracking). */}
         <script
+          nonce={nonce}
           defer
           src="https://static.cloudflareinsights.com/beacon.min.js"
           data-cf-beacon={JSON.stringify({ token: "14a0727f1229428d9a2f11532570ae2a" })}
         />
         <script
+          nonce={nonce}
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />

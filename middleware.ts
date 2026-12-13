@@ -1,36 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { buildCsp, generateNonce } from "@/lib/csp";
 
 /**
  * Global security middleware.
  *
  * 1. Security headers on every Worker-served response. (Static assets bypass
  *    the Worker entirely — they get the same baseline from `public/_headers`.)
- * 2. Cross-site request protection for the public form endpoints: a browser
+ * 2. A fresh CSP nonce per request. The policy travels on the REQUEST headers
+ *    so vinext can attach the nonce to its inline RSC/bootstrap scripts
+ *    (framework-supported), and on the RESPONSE header for the browser.
+ *    `'unsafe-inline'` is deliberately absent from script-src.
+ * 3. Cross-site request protection for the public form endpoints: a browser
  *    form POST from another origin is the classic CSRF vector. Cron is
  *    exempt because it authenticates with `x-cron-secret` and has no origin.
  */
 
-const CSP = [
-  "default-src 'self'",
-  // Inline scripts: the pre-paint enhancement gate and JSON-LD blocks.
-  // Inline styles: React's style attributes. A nonce pipeline is not
-  // available in this RSC setup; everything else is locked to 'self'.
-  "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: https:",
-  "font-src 'self'",
-  "connect-src 'self' https://challenges.cloudflare.com https://cloudflareinsights.com",
-  "frame-src https://challenges.cloudflare.com",
-  "worker-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-  "upgrade-insecure-requests",
-].join("; ");
-
-const SECURITY_HEADERS: Record<string, string> = {
-  "content-security-policy": CSP,
+const BASE_SECURITY_HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
@@ -41,8 +26,9 @@ const SECURITY_HEADERS: Record<string, string> = {
 /** Form endpoints that must be same-origin POSTs. */
 const FORM_ENDPOINTS = ["/api/contact", "/api/feedback"];
 
-function applySecurityHeaders(headers: Headers): Headers {
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);
+function applySecurityHeaders(headers: Headers, nonce: string): Headers {
+  for (const [name, value] of Object.entries(BASE_SECURITY_HEADERS)) headers.set(name, value);
+  headers.set("content-security-policy", buildCsp(nonce));
   return headers;
 }
 
@@ -66,6 +52,9 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(httpsUrl, 308);
   }
 
+  // One nonce per request — never reused across responses.
+  const nonce = generateNonce();
+
   // Same-origin enforcement for the lead/feedback forms.
   if (
     request.method === "POST" &&
@@ -77,13 +66,22 @@ export function middleware(request: NextRequest) {
         status: 403,
         headers: applySecurityHeaders(
           new Headers({ "content-type": "application/json", "cache-control": "no-store" }),
+          nonce,
         ),
       });
     }
   }
 
-  const response = NextResponse.next();
-  applySecurityHeaders(response.headers);
+  // Forward the policy on the request so the framework nonces its own inline
+  // script tags (vinext reads the nonce from the CSP request header). Copy
+  // the inbound headers first: the override list is the complete post-
+  // middleware header set, so a fresh Headers() would drop cookies, host and
+  // every other header the app relies on.
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("content-security-policy", buildCsp(nonce));
+
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  applySecurityHeaders(response.headers, nonce);
   return response;
 }
 

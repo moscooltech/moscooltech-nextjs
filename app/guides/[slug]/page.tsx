@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
+import { nonceFromCsp } from "@/lib/csp";
 import { ArticleBody } from "@/components/article-body";
 import { PostCard } from "@/components/post-card";
 import { faqsForPost, getPostBySlug, listGuides, relatedPosts } from "@/db/queries";
@@ -37,6 +39,9 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
 export default async function GuidePage({ params }: Params) {
   const { slug } = await params;
+  // Per-request CSP nonce forwarded by middleware; required on inline
+  // script tags this component renders itself.
+  const nonce = nonceFromCsp((await headers()).get("content-security-policy")) ?? undefined;
   const post = await getPostBySlug(slug);
   if (!post) notFound();
 
@@ -169,11 +174,13 @@ export default async function GuidePage({ params }: Params) {
       ) : null}
 
       <script
+        nonce={nonce}
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
       />
       {faqSchema ? (
         <script
+          nonce={nonce}
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
         />
