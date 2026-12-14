@@ -370,12 +370,16 @@ body, so server actions and the middleware same-origin checks keep working.
 Pages project `moscooltech-proxy`, production URL
 `https://moscooltech-proxy.pages.dev`, verified serving the Worker's nonce CSP.
 
-Live host will be **`https://www.moscooltech.work.gd`** (CNAME ->
-`moscooltech-proxy.pages.dev`), with the bare domain 301-forwarded to www via
-DNSExit URL forwarding. Serving the bare name directly would need a registrable
-domain on Cloudflare or a DNS provider with apex CNAME/ALIAS support. Pending
-owner action: add the `www` CNAME and the apex forward. After the certificate
-is active, set `SITE_URL` to `https://www.moscooltech.work.gd` and redeploy.
+Live host is **`https://www.moscooltech.work.gd`** (CNAME ->
+`moscooltech-proxy.pages.dev`), with a valid Let's Encrypt certificate issued
+by Pages. `SITE_URL` is set to that host and deployed, so canonical, Open
+Graph, sitemap, robots and JSON-LD URLs use www. The bare domain is handled by
+DNSExit URL forwarding; its destination must be
+`https://www.moscooltech.work.gd` (the forwarding service preserves paths and
+query strings). Serving the bare name directly would need a registrable domain
+on Cloudflare or a DNS provider with apex CNAME/ALIAS support. The apex custom
+domain was removed from the Pages project because it can never validate behind
+the forwarding service.
 
 ---
 
