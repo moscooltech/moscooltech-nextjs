@@ -25,7 +25,9 @@ TASK=${1:-build}
 mkdir -p "$BUILD"
 tar -cf - -C "$SRC" \
   --exclude=node_modules --exclude=dist --exclude=.git \
-  --exclude=.wrangler --exclude=.vinext . | tar -xf - -C "$BUILD"
+  --exclude=.wrangler --exclude=.vinext \
+  --exclude=moscooltech.work.gd --exclude='Screenshot_*.png' \
+  --exclude='*.key' --exclude='*.pem' . | tar -xf - -C "$BUILD"
 
 cd "$BUILD"
 

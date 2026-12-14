@@ -5,3 +5,13 @@ next-env.d.ts
 /dist/
 .vinext/
 .wrangler/
+
+# Owner-provided local files — never commit
+/moscooltech.work.gd/
+/Screenshot_*.png
+*.key
+*.pem
+*.cer
+*.crt
+*.p12
+*.pfx
